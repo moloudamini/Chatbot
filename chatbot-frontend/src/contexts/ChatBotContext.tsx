@@ -1,18 +1,22 @@
 import React, { createContext, useState, useEffect, ReactNode } from "react";
 
-//Message interface
+/* ---------------- TYPES ---------------- */
+
+export interface SearchInfo {
+  stages: string[];
+  query: string;
+  urls: string[];
+  error?: string;
+}
+
 interface Message {
+  id: number;
   sender: "user" | "bot";
-  text: string;
+  content: string;
+  searchInfo?: SearchInfo;
   timestamp: Date;
 }
 
-//Response interface
-interface ChatResponse {
-  response: string;
-}
-
-//ChatBotContextProps interface
 interface ChatBotContextProps {
   messages: Message[];
   inputText: string;
@@ -32,26 +36,27 @@ interface ChatBotContextProps {
   formatTimestamp: (timestamp: Date) => string;
 }
 
-//Initial message from bot
+/* ---------------- INITIAL ---------------- */
+
 const initialMessages: Message[] = [
   {
+    id: 1,
     sender: "bot",
-    text: "Hello! How can I assist you today?",
+    content: "Hello! How can I assist you today?",
     timestamp: new Date(),
   },
 ];
 
-//ChatBotContext
 export const ChatBotContext = createContext<ChatBotContextProps | undefined>(
   undefined
 );
 
-//ChatBotProviderProps Interface
 interface ChatBotProviderProps {
   children: ReactNode;
 }
 
-//ChatBotProvider component to provide chat context to children
+/* ---------------- PROVIDER ---------------- */
+
 export const ChatBotProvider: React.FC<ChatBotProviderProps> = ({
   children,
 }) => {
@@ -62,19 +67,28 @@ export const ChatBotProvider: React.FC<ChatBotProviderProps> = ({
   const [darkMode, setDarkMode] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [checkpointId, setCheckpointId] = useState<string | null>(null);
 
-  //Toggle dark mode
+  /* ---------------- DARK MODE ---------------- */
+
   useEffect(() => {
     document.body.classList.toggle("dark-mode", darkMode);
   }, [darkMode]);
 
-  //Send message
+  /* ---------------- SEND MESSAGE ---------------- */
+
   const sendMessage = async () => {
     if (!inputText.trim()) return;
-    //User message object
+
+    const newMessageId =
+      messages.length > 0
+        ? Math.max(...messages.map((m) => m.id)) + 1
+        : 1;
+
     const userMessage: Message = {
+      id: newMessageId,
       sender: "user",
-      text: inputText,
+      content: inputText,
       timestamp: new Date(),
     };
 
@@ -82,41 +96,171 @@ export const ChatBotProvider: React.FC<ChatBotProviderProps> = ({
     setInputText("");
     setIsLoading(true);
 
-    //Prepare data to send to the API
     try {
       const formData = new FormData();
       formData.append("message", inputText);
+      if (checkpointId) {
+        formData.append("thread_id", checkpointId);
+      }
 
       const response = await fetch(
         `${process.env.REACT_APP_API_URL}/api/chat`,
-        {
-          method: "POST",
-          body: formData,
-        }
+        { method: "POST", body: formData }
       );
 
-      if (!response.ok)
-        throw new Error(`Network response was not ok: ${response.status}`);
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
 
-      const data: ChatResponse = await response.json();
-      const botReply: Message = {
-        sender: "bot",
-        text: data.response,
-        timestamp: new Date(),
-      };
+      const reader = response.body?.getReader();
+      if (!reader) return;
 
-      //Simulate typing delay before adding the bot's reply to messages (real thinking for bot)
-      const typingDelay = Math.max(1000, botReply.text.length * 50);
-      setTimeout(() => {
-        setMessages((prev) => [...prev, botReply]);
-        setIsLoading(false);
-      }, typingDelay);
-    } catch (error) {
+      const decoder = new TextDecoder("utf-8");
+
+      let buffer = "";
+      let streamedContent = "";
+      let aiResponseId: number | null = null;
+
+      let searchData: SearchInfo | null = null;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+
+        const parts = buffer.split("\n\n");
+
+        for (let i = 0; i < parts.length - 1; i++) {
+          const line = parts[i].replace("data: ", "").trim();
+          if (!line) continue;
+
+          try {
+            const data = JSON.parse(line);
+
+            switch (data.type) {
+              case "checkpoint":
+                setCheckpointId(data.checkpoint_id);
+                break;
+
+              case "content": {
+                streamedContent += data.content;
+
+                setMessages((prev) => {
+                  if (!aiResponseId) {
+                    aiResponseId = Date.now();
+                    return [
+                      ...prev,
+                      {
+                        id: aiResponseId,
+                        sender: "bot",
+                        content: streamedContent,
+                        timestamp: new Date(),
+                      },
+                    ];
+                  }
+
+                  return prev.map((msg) =>
+                    msg.id === aiResponseId
+                      ? { ...msg, content: streamedContent }
+                      : msg
+                  );
+                });
+
+                break;
+              }
+
+              case "search_start": {
+                searchData = {
+                  stages: ["searching"],
+                  query: data.query || "",
+                  urls: [],
+                };
+
+                setMessages((prev) =>
+                  prev.map((msg) =>
+                    msg.id === aiResponseId
+                      ? { ...msg, searchInfo: searchData! }
+                      : msg
+                  )
+                );
+                break;
+              }
+
+              case "search_results": {
+                const urls =
+                  typeof data.urls === "string"
+                    ? JSON.parse(data.urls)
+                    : data.urls;
+
+                searchData = {
+                  stages: [...(data?.stages || []), "reading"],
+                  query: data?.query || "",
+                  urls,
+                };
+
+                setMessages((prev) =>
+                  prev.map((msg) =>
+                    msg.id === aiResponseId
+                      ? { ...msg, searchInfo: searchData! }
+                      : msg
+                  )
+                );
+                break;
+              }
+
+              case "search_error": {
+                searchData = {
+                  stages: [...(data?.stages || []), "error"],
+                  query: data?.query || "",
+                  urls: [],
+                  error: data.error,
+                };
+
+                setMessages((prev) =>
+                  prev.map((msg) =>
+                    msg.id === aiResponseId
+                      ? { ...msg, searchInfo: searchData! }
+                      : msg
+                  )
+                );
+                break;
+              }
+
+              case "end": {
+                if (searchData) {
+                  const finalSearch = {
+                    ...searchData,
+                    stages: [...searchData.stages, "writing"],
+                  };
+
+                  setMessages((prev) =>
+                    prev.map((msg) =>
+                      msg.id === aiResponseId
+                        ? { ...msg, searchInfo: finalSearch }
+                        : msg
+                    )
+                  );
+                }
+
+                setIsLoading(false);
+                break;
+              }
+            }
+          } catch (err) {
+            console.error("SSE parse error:", err);
+          }
+        }
+
+        buffer = parts[parts.length - 1];
+      }
+    } catch (err) {
       setMessages((prev) => [
         ...prev,
         {
+          id: Date.now(),
           sender: "bot",
-          text: "Sorry, something went wrong.",
+          content: "Sorry, something went wrong.",
           timestamp: new Date(),
         },
       ]);
@@ -124,79 +268,45 @@ export const ChatBotProvider: React.FC<ChatBotProviderProps> = ({
     }
   };
 
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      const target = event.target as HTMLElement;
-      if (!target.closest(".menu-container")) setMenuOpen(false);
-    };
+  /* ---------------- UI HELPERS ---------------- */
 
-    if (menuOpen) {
-      document.addEventListener("click", handleClickOutside);
-    } else {
-      document.removeEventListener("click", handleClickOutside);
-    }
-    return () => document.removeEventListener("click", handleClickOutside);
-  }, [menuOpen]);
-
-  //Format timestamps for display
   const formatTimestamp = (timestamp: Date): string => {
     const now = new Date();
     const isToday =
-      timestamp.getDate() === now.getDate() &&
-      timestamp.getMonth() === now.getMonth() &&
-      timestamp.getFullYear() === now.getFullYear();
+      timestamp.toDateString() === now.toDateString();
 
-    const options: Intl.DateTimeFormatOptions = isToday
-      ? { hour: "2-digit", minute: "2-digit", hour12: true }
-      : {
-          month: "short",
-          day: "numeric",
-          hour: "2-digit",
-          minute: "2-digit",
-          hour12: true,
-        };
-
-    return timestamp.toLocaleString([], options);
+    return timestamp.toLocaleString([], isToday
+      ? { hour: "2-digit", minute: "2-digit" }
+      : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }
+    );
   };
 
-  //Add an emoji
   const addEmojiToInput = (emoji: { native: string }) => {
-    setInputText((prevInput) => prevInput + emoji.native);
+    setInputText((prev) => prev + emoji.native);
     setShowEmojiPicker(false);
   };
 
-  //Export chat converastion as a text file
   const exportConversation = () => {
-    const formatDateForFilename = (date: Date): string => {
-      const year = date.getFullYear();
-      const month = String(date.getMonth() + 1).padStart(2, "0");
-      const day = String(date.getDate()).padStart(2, "0");
-      return `${year}-${month}-${day}`;
-    };
-    //Format message
-    const messageText = messages
+    const text = messages
       .map(
-        (msg) =>
-          `${formatTimestamp(msg.timestamp)} - ${msg.sender.toUpperCase()}: ${
-            msg.text
-          }`
+        (m) =>
+          `${formatTimestamp(m.timestamp)} - ${m.sender}: ${m.content}`
       )
       .join("\n");
 
-    //Create a Blob from the message text
-    const blob = new Blob([messageText], { type: "text/plain" });
-    const filenameDate = formatDateForFilename(new Date());
-    const filename = `chat-history-${filenameDate}-${Date.now()}.txt`;
-
+    const blob = new Blob([text], { type: "text/plain" });
     const url = URL.createObjectURL(blob);
+
     const a = document.createElement("a");
     a.href = url;
-    a.download = filename;
+    a.download = `chat-${Date.now()}.txt`;
     a.click();
+
     URL.revokeObjectURL(url);
   };
 
-  //Provide the context values to children
+  /* ---------------- PROVIDER ---------------- */
+
   return (
     <ChatBotContext.Provider
       value={{

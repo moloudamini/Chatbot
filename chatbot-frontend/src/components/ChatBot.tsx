@@ -1,6 +1,84 @@
 import React, { useContext, useRef, useLayoutEffect } from "react";
-import { ChatBotContext } from "../contexts/ChatBotContext";
+import { ChatBotContext, SearchInfo } from "../contexts/ChatBotContext";
 import Picker from "@emoji-mart/react";
+
+const SearchStages: React.FC<{ searchInfo: SearchInfo }> = ({ searchInfo }) => {
+  if (!searchInfo?.stages?.length) return null;
+
+  return (
+    <div className="message-content bot mb-2 opacity-90">
+      <div className="flex flex-col space-y-3 text-xs text-gray-600">
+
+        {/* Searching */}
+        {searchInfo.stages.includes("searching") && (
+          <div className="flex items-start gap-2">
+            <span className="mt-1 w-2 h-2 bg-teal-400 rounded-full" />
+            <div>
+              <div className="font-medium text-gray-700">Searching</div>
+              {searchInfo.query && (
+                <div className="mt-1 bg-gray-100 px-2 py-1 rounded text-[11px] border">
+                  🔍 {searchInfo.query}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Reading */}
+        {searchInfo.stages.includes("reading") && (
+          <div className="flex items-start gap-2">
+            <span className="mt-1 w-2 h-2 bg-teal-400 rounded-full" />
+            <div>
+              <div className="font-medium text-gray-700">Reading sources</div>
+
+              <div className="flex flex-wrap gap-2 mt-1">
+                {searchInfo.urls?.map((url: any, i: any) => {
+                  try {
+                    const hostname = new URL(url).hostname;
+                    return (
+                      <a
+                        key={i}
+                        href={url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="bg-gray-100 px-2 py-1 rounded border text-[11px] hover:bg-gray-50"
+                      >
+                        {hostname}
+                      </a>
+                    );
+                  } catch {
+                    return null;
+                  }
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Writing */}
+        {searchInfo.stages.includes("writing") && (
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 bg-teal-400 rounded-full animate-pulse" />
+            <span className="text-gray-700 font-medium">Writing answer...</span>
+          </div>
+        )}
+
+        {/* Error */}
+        {searchInfo.stages.includes("error") && (
+          <div className="flex items-start gap-2">
+            <span className="mt-1 w-2 h-2 bg-red-400 rounded-full" />
+            <div>
+              <div className="font-medium text-red-500">Search error</div>
+              <div className="text-[11px] text-red-400">
+                {searchInfo.error || "Something went wrong"}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
 
 const ChatBot: React.FC = () => {
   // Access ChatBotcontext using useContext hook
@@ -128,13 +206,15 @@ const ChatBot: React.FC = () => {
           className="chat-messages"
           data-testid="chat-messages"
         >
-          {messages.map((msg, idx) => (
-            <div key={idx}>
+          {messages.map((msg) => (
+            <div key={msg.id}>
+              {msg.sender === "bot" && msg.searchInfo && (
+                <SearchStages searchInfo={msg.searchInfo} />
+              )}
               <div
-                className={`message-container ${
-                  msg.sender === "bot" ? "bot" : "user"
-                }`}
-                data-testid={`message-${msg.sender}-${idx}`}
+                className={`message-container ${msg.sender === "bot" ? "bot" : "user"
+                  }`}
+                data-testid={`message-${msg.sender}-${msg.id}`}
               >
                 {msg.sender === "bot" && (
                   <img
@@ -145,18 +225,16 @@ const ChatBot: React.FC = () => {
                   />
                 )}
                 <div
-                  className={`message-content ${
-                    msg.sender === "bot" ? "bot" : "user"
-                  }`}
-                  data-testid={`message-content-${msg.sender}-${idx}`}
+                  className={`message-content ${msg.sender === "bot" ? "bot" : "user"
+                    }`}
+                  data-testid={`message-content-${msg.sender}-${msg.id}`}
                 >
                   <span
-                    className={`message-text ${
-                      msg.sender === "bot" ? "bot" : "user"
-                    }`}
-                    data-testid={`message-text-${msg.sender}-${idx}`}
+                    className={`message-text ${msg.sender === "bot" ? "bot" : "user"
+                      }`}
+                    data-testid={`message-text-${msg.sender}-${msg.id}`}
                   >
-                    {msg.text}
+                    {msg.content}
                   </span>
                   <span
                     className="message-timestamp"
@@ -175,6 +253,7 @@ const ChatBot: React.FC = () => {
                 )}
               </div>
             </div>
+
           ))}
 
           {/* Loading Indicator: Displayed when the bot is processing a response */}

@@ -1,6 +1,6 @@
 # Chatbot
 
-This project consists of a **backend** built with **FastAPI** (Python) and a **frontend** built with **React** and **Tailwind CSS**. The backend serves as an API that handles chat requests and responses, while the frontend provides an interface for users to interact with the chatbot.
+This project consists of a **backend** built with **FastAPI** (Python) and a **frontend** built with **React** and **Tailwind CSS**. This project uses a local LLaMA model and LangGraph for building and managing the AI conversation workflow.
 
 ### Light Mode
 
@@ -41,11 +41,7 @@ The backend of the chatbot is built with **FastAPI** (Python). It provides the A
     pip install -r requirements.txt
    ```
 
-4. Create .env file 
-
-   ```bash
-   touch .env => add DEBUG=True ALLOWED_ORIGINS=http://localhost:3000 LOG_LEVEL=INFO in .env file
-   ```
+4. Create .env for API keys
 
 5. Run the backend server using uvicorn
 

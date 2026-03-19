@@ -1,10 +1,11 @@
 import json
 import re
+import aiosqlite
 from typing import AsyncGenerator, List, Optional
 from langchain_ollama import ChatOllama
 from langchain_core.messages import AIMessageChunk, HumanMessage, BaseMessage
 from langgraph.graph import START, END, StateGraph
-from langgraph.checkpoint.memory import MemorySaver
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langchain_tavily import TavilyResearch
 from langgraph.prebuilt import ToolNode
 from app.models.chat import ChatState
@@ -13,7 +14,10 @@ from app.models.chat import ChatState
 _llm: Optional[ChatOllama] = None
 _tools = None
 _graph = None
-_checkpointer = MemorySaver()
+
+conn = aiosqlite.connect("checkpoint.sqlite", check_same_thread=False)
+
+_checkpointer = AsyncSqliteSaver(conn=conn)
 
 
 def get_llm():
